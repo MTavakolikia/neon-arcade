@@ -34,6 +34,15 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
+
+# local SQLite databases (contain password hashes / user data)
+db/*.db
+db/*.db-journal
+!db/.gitkeep
+
+# ide
+.vscode/
 
 # vercel
 .vercel

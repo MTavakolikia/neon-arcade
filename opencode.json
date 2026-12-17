@@ -6,7 +6,7 @@
       "name": "NaraRouter",
       "options": {
         "baseURL": "https://router.bynara.id/v1",
-        "apiKey": "sk-nry-skEsD6M57aFQHMO5wGu5AfjfbxGZ8Ex7P4JnhjEupyc"
+        "apiKey": "{env:NARAROUTER_API_KEY}"
       },
       "models": {
         "laguna-s-2.1": {
