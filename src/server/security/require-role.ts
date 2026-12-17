@@ -5,7 +5,8 @@ import { fail } from '@/lib/action-result';
 import { requireAuth, type AuthGuardResult } from './require-auth';
 
 export function hasRole(user: { role: Role } | null | undefined, minimum: Role): boolean {
-  return atLeast(user?.role, minimum);
+  if (!user) return false;
+  return atLeast(user.role, minimum);
 }
 
 export async function requireRole(
