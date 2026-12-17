@@ -1,11 +1,15 @@
 import NextAuth, { type NextAuthConfig } from 'next-auth';
 import Credentials from 'next-auth/providers/credentials';
-import bcrypt from 'bcryptjs';
 import { PrismaAdapter } from '@auth/prisma-adapter';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { authConfig } from '@/auth.config';
 import { CAN, type Role, type UserStatus } from '@/lib/constants';
+import {
+  DUMMY_PASSWORD_HASH,
+  verifyPassword,
+} from '@/lib/security/passwords';
+import { getRateLimiter } from '@/lib/security/rate-limit';
 
 declare module 'next-auth' {
   interface Session {
@@ -24,14 +28,9 @@ declare module 'next-auth' {
 }
 
 const credentialsSchema = z.object({
-  email: z.string().trim().toLowerCase().email('Enter a valid email address'),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
+  email: z.string().trim().toLowerCase().email('Enter a valid email address').max(190),
+  password: z.string().min(1, 'Enter your password').max(200, 'Password is too long'),
 });
-
-// A valid bcrypt hash of a value nobody will ever guess. Comparing against it on
-// the "no such user" path keeps login responses constant-time-ish, so the API
-// does not reveal which email addresses have accounts.
-const DUMMY_HASH = '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
   ...authConfig,
@@ -48,18 +47,34 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         if (!parsed.success) return null;
 
         const { email, password } = parsed.data;
+        const limiter = getRateLimiter();
+
+        // Per-account progressive lockout applies to every sign-in path,
+        // including direct POSTs to /api/auth/callback/credentials.
+        const lock = await limiter.checkAuthLockout(email);
+        if (lock.locked) return null;
+
         const user = await db.user.findUnique({ where: { email } });
 
         if (!user?.passwordHash) {
-          await bcrypt.compare(password, DUMMY_HASH);
+          // Constant-work path so unknown emails cannot be distinguished by timing.
+          await verifyPassword(password, DUMMY_PASSWORD_HASH);
+          await limiter.recordAuthFailure(email);
           return null;
         }
+
+        const valid = await verifyPassword(password, user.passwordHash);
+        if (!valid) {
+          await limiter.recordAuthFailure(email);
+          return null;
+        }
+
+        // Only reveal suspension status after the password has been verified.
         if (user.status === 'SUSPENDED') {
           throw new Error('This account is suspended. Contact an administrator.');
         }
 
-        const ok = await bcrypt.compare(password, user.passwordHash);
-        if (!ok) return null;
+        await limiter.clearAuthFailures(email);
 
         return {
           id: user.id,

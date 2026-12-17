@@ -9,9 +9,11 @@ import Credentials from 'next-auth/providers/credentials';
 
 export const authConfig = {
   pages: { signIn: '/login' },
-  trustHost: true,
+  // Fail closed: only trust the Host header when explicitly configured behind
+  // a reverse proxy (see .env.example / SECURITY_DEPLOYMENT.md).
+  trustHost: process.env.AUTH_TRUST_HOST === 'true',
   secret: process.env.AUTH_SECRET,
-  session: { strategy: 'jwt' as const, maxAge: 60 * 60 * 24 * 7 },
+  session: { strategy: 'jwt' as const, maxAge: 60 * 60 * 24 * 7, updateAge: 60 * 60 * 24 },
   // Declared here so the config satisfies NextAuthConfig on the edge. The real
   // provider list lives in src/auth.ts, which is the only place that touches
   // Prisma and bcrypt.

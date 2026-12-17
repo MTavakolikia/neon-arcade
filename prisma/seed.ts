@@ -6,11 +6,9 @@
 // SEED_PLAYER_PASSWORD before running in any real environment).
 
 import { PrismaClient, type Prisma, type Role } from '@prisma/client';
-import bcrypt from 'bcryptjs';
+import { hashPassword } from '../src/lib/security/passwords';
 
 const db = new PrismaClient();
-
-const DEMO_PASSWORD = 'neonarcade';
 
 async function upsertUser(
   email: string,
@@ -19,10 +17,15 @@ async function upsertUser(
   callsign: string | null,
   overrides: Partial<Prisma.UserCreateInput> = {},
 ) {
-  const passwordHash = await bcrypt.hash(
-    process.env[`SEED_${role}_PASSWORD`] ?? DEMO_PASSWORD,
-    10,
-  );
+  const envKey = `SEED_${role}_PASSWORD`;
+  const password = process.env[envKey];
+  if (!password || password.length < 12) {
+    throw new Error(`${envKey} must be set to a strong password (12+ characters) before seeding.`);
+  }
+  if (password.length > 72) {
+    throw new Error(`${envKey} must be 72 characters or fewer.`);
+  }
+  const passwordHash = await hashPassword(password);
   return db.user.upsert({
     where: { email },
     update: { name, role, callsign, status: 'ACTIVE', passwordHash },
@@ -342,7 +345,7 @@ async function main() {
   console.log(`  posts      → ${POSTS.length}`);
 
   console.log('\n✅ Seed complete.\n');
-  console.log('   Demo logins (password: %s)', DEMO_PASSWORD);
+  console.log('   Seeded accounts (passwords come from SEED_*_PASSWORD env vars):');
   console.log('   admin@neonarcade.dev   → ADMIN  (full access)');
   console.log('   editor@neonarcade.dev  → EDITOR (blog + shop)');
   console.log('   player@neonarcade.dev  → PLAYER (no admin access)\n');
