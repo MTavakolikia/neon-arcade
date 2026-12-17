@@ -4,6 +4,8 @@ import { db } from '@/lib/db';
 import { currentUser } from '@/auth';
 import { fail, ok, fieldErrorsFrom } from '@/lib/action-result';
 import { scoreSchema } from '@/lib/validation';
+import { securityLog } from '@/lib/security/logging/security-logger';
+import { enforceActionRateLimit } from '@/server/security/action-guard';
 import type { ActionResult } from '@/lib/action-result';
 
 /**
@@ -28,12 +30,20 @@ export async function recordScoreAction(_prev: unknown, formData: FormData): Pro
 
   if (!parsed.success) {
     // Telemetry should never interrupt play, so this is a soft failure.
-    console.warn('[scores] rejected', fieldErrorsFrom(parsed.error));
-    return fail('Invalid score payload.', fieldErrorsFrom(parsed.error));
+    const errors = fieldErrorsFrom(parsed.error);
+    securityLog('warn', 'scores.rejected', { fields: Object.keys(errors).join(',') });
+    return fail('Invalid score payload.', errors);
   }
 
   const { gameId, difficulty, score, stars, won, xpEarned, coinsEarned, durationMs, sessionKey } = parsed.data;
   const user = await currentUser();
+
+  const rateLimited = await enforceActionRateLimit(
+    'scoreSubmit',
+    { userId: user?.id },
+    'scores.record',
+  );
+  if (rateLimited) return fail('Score telemetry is temporarily rate limited.');
 
   try {
     await db.gameScore.create({
@@ -51,7 +61,9 @@ export async function recordScoreAction(_prev: unknown, formData: FormData): Pro
       },
     });
   } catch (error) {
-    console.warn('[scores] write failed', error);
+    securityLog('error', 'scores.write_failed', {
+      error: error instanceof Error ? error.message : 'unknown',
+    });
     return fail('Could not record that round.');
   }
 

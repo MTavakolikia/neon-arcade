@@ -1,10 +1,13 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { currentUser, can } from '@/auth';
 import { db } from '@/lib/db';
 import { fail, ok, describeDbError, fieldErrorsFrom } from '@/lib/action-result';
-import { productSchema, themeSchema, toBool } from '@/lib/validation';
+import { idSchema, productSchema, themeSchema, toBool } from '@/lib/validation';
+import { auditLog } from '@/lib/security/logging/audit-logger';
+import { getServerRequestContext } from '@/lib/security/request-context';
+import { enforceActionRateLimit } from '@/server/security/action-guard';
+import { requirePermission } from '@/server/security/require-permission';
 import type { ActionResult } from '@/lib/action-result';
 
 const PUBLIC_SHOP = '/';
@@ -18,13 +21,44 @@ const REVOKE = () => {
   revalidatePath('/shop', 'page');
 };
 
+async function audit(
+  actorId: string,
+  action: string,
+  targetType: 'CardTheme' | 'Product',
+  targetId?: string,
+): Promise<void> {
+  const requestContext = await getServerRequestContext();
+  auditLog({
+    actorId,
+    action,
+    targetType,
+    targetId,
+    outcome: 'success',
+    requestId: requestContext.requestId,
+    ip: requestContext.ip,
+  });
+}
+
 // ─── Card themes ──────────────────────────────────────────────────────────────
 
 export async function saveThemeAction(_prev: unknown, formData: FormData): Promise<ActionResult> {
-  const user = await currentUser();
-  if (!can(user, 'manageShop')) return fail('You do not have permission to edit themes.');
+  const auth = await requirePermission('manageShop', 'You do not have permission to edit themes.');
+  if (!auth.ok) return auth.result;
 
-  const id = String(formData.get('id') ?? '').trim();
+  const rateLimited = await enforceActionRateLimit(
+    'adminAction',
+    { userId: auth.user.id },
+    'shop.saveTheme',
+  );
+  if (rateLimited) return rateLimited;
+
+  const rawId = String(formData.get('id') ?? '').trim();
+  if (rawId) {
+    const idParsed = idSchema.safeParse(rawId);
+    if (!idParsed.success) return fail('Missing or invalid theme id.');
+  }
+  const id = rawId;
+
   const parsed = themeSchema.safeParse({
     id: formData.get('id'),
     name: formData.get('name'),
@@ -43,6 +77,8 @@ export async function saveThemeAction(_prev: unknown, formData: FormData): Promi
     if (id) {
       // The primary key is the player-facing id used in localStorage. It is
       // immutable; the form exposes it read-only when editing.
+      const existing = await db.cardTheme.findUnique({ where: { id }, select: { id: true } });
+      if (!existing) return fail('That theme no longer exists.');
       await db.cardTheme.update({
         where: { id },
         data: {
@@ -55,6 +91,7 @@ export async function saveThemeAction(_prev: unknown, formData: FormData): Promi
           sortOrder: sortOrder ?? 0,
         },
       });
+      await audit(auth.user.id, 'theme.update', 'CardTheme', id);
     } else {
       const clash = await db.cardTheme.findUnique({ where: { id: themeId }, select: { id: true } });
       if (clash) return fail('A theme with that id already exists.', { id: 'Already in use' });
@@ -70,6 +107,7 @@ export async function saveThemeAction(_prev: unknown, formData: FormData): Promi
           sortOrder: sortOrder ?? 0,
         },
       });
+      await audit(auth.user.id, 'theme.create', 'CardTheme', themeId);
     }
   } catch (error) {
     return fail(describeDbError(error));
@@ -80,13 +118,27 @@ export async function saveThemeAction(_prev: unknown, formData: FormData): Promi
 }
 
 export async function toggleThemeActiveAction(id: string): Promise<ActionResult> {
-  const user = await currentUser();
-  if (!can(user, 'manageShop')) return fail('You do not have permission.');
+  const auth = await requirePermission('manageShop', 'You do not have permission.');
+  if (!auth.ok) return auth.result;
 
-  const theme = await db.cardTheme.findUnique({ where: { id }, select: { active: true } });
+  const rateLimited = await enforceActionRateLimit(
+    'adminAction',
+    { userId: auth.user.id },
+    'shop.toggleTheme',
+  );
+  if (rateLimited) return rateLimited;
+
+  const idParsed = idSchema.safeParse(id);
+  if (!idParsed.success) return fail('Missing or invalid theme id.');
+
+  const theme = await db.cardTheme.findUnique({
+    where: { id: idParsed.data },
+    select: { active: true },
+  });
   if (!theme) return fail('That theme no longer exists.');
 
-  await db.cardTheme.update({ where: { id }, data: { active: !theme.active } });
+  await db.cardTheme.update({ where: { id: idParsed.data }, data: { active: !theme.active } });
+  await audit(auth.user.id, 'theme.toggle_active', 'CardTheme', idParsed.data);
   REVOKE();
   return ok();
 }
@@ -97,20 +149,31 @@ export async function toggleThemeActiveAction(id: string): Promise<ActionResult>
  * better than silently orphaning a purchasable item.
  */
 export async function deleteThemeAction(id: string): Promise<ActionResult> {
-  const user = await currentUser();
-  if (!can(user, 'manageShop')) return fail('You do not have permission.');
+  const auth = await requirePermission('manageShop', 'You do not have permission.');
+  if (!auth.ok) return auth.result;
 
-  const linked = await db.product.count({ where: { themeId: id } });
+  const rateLimited = await enforceActionRateLimit(
+    'adminAction',
+    { userId: auth.user.id },
+    'shop.deleteTheme',
+  );
+  if (rateLimited) return rateLimited;
+
+  const idParsed = idSchema.safeParse(id);
+  if (!idParsed.success) return fail('Missing or invalid theme id.');
+
+  const linked = await db.product.count({ where: { themeId: idParsed.data } });
   if (linked > 0) {
     return fail(`${linked} product${linked > 1 ? 's' : ''} still use this theme. Detach them first.`);
   }
 
   try {
-    await db.cardTheme.delete({ where: { id } });
+    await db.cardTheme.delete({ where: { id: idParsed.data } });
   } catch {
     return fail('That theme no longer exists.');
   }
 
+  await audit(auth.user.id, 'theme.delete', 'CardTheme', idParsed.data);
   REVOKE();
   return ok();
 }
@@ -118,10 +181,23 @@ export async function deleteThemeAction(id: string): Promise<ActionResult> {
 // ─── Products ─────────────────────────────────────────────────────────────────
 
 export async function saveProductAction(_prev: unknown, formData: FormData): Promise<ActionResult<{ id: string }>> {
-  const user = await currentUser();
-  if (!can(user, 'manageShop')) return fail('You do not have permission to edit products.');
+  const auth = await requirePermission('manageShop', 'You do not have permission to edit products.');
+  if (!auth.ok) return auth.result;
 
-  const id = String(formData.get('id') ?? '').trim();
+  const rateLimited = await enforceActionRateLimit(
+    'adminAction',
+    { userId: auth.user.id },
+    'shop.saveProduct',
+  );
+  if (rateLimited) return rateLimited;
+
+  const rawId = String(formData.get('id') ?? '').trim();
+  if (rawId) {
+    const idParsed = idSchema.safeParse(rawId);
+    if (!idParsed.success) return fail('Missing or invalid product id.');
+  }
+  const id = rawId;
+
   const parsed = productSchema.safeParse({
     name: formData.get('name'),
     description: formData.get('description'),
@@ -175,11 +251,15 @@ export async function saveProductAction(_prev: unknown, formData: FormData): Pro
 
   try {
     if (id) {
+      const existing = await db.product.findUnique({ where: { id }, select: { id: true } });
+      if (!existing) return fail('That product no longer exists.');
       await db.product.update({ where: { id }, data });
+      await audit(auth.user.id, 'product.update', 'Product', id);
       REVOKE();
       return ok({ id });
     }
-    const created = await db.product.create({ data });
+    const created = await db.product.create({ data, select: { id: true } });
+    await audit(auth.user.id, 'product.create', 'Product', created.id);
     REVOKE();
     return ok({ id: created.id });
   } catch (error) {
@@ -188,48 +268,91 @@ export async function saveProductAction(_prev: unknown, formData: FormData): Pro
 }
 
 export async function toggleProductStatusAction(id: string): Promise<ActionResult> {
-  const user = await currentUser();
-  if (!can(user, 'manageShop')) return fail('You do not have permission.');
+  const auth = await requirePermission('manageShop', 'You do not have permission.');
+  if (!auth.ok) return auth.result;
 
-  const product = await db.product.findUnique({ where: { id }, select: { status: true } });
+  const rateLimited = await enforceActionRateLimit(
+    'adminAction',
+    { userId: auth.user.id },
+    'shop.toggleProduct',
+  );
+  if (rateLimited) return rateLimited;
+
+  const idParsed = idSchema.safeParse(id);
+  if (!idParsed.success) return fail('Missing or invalid product id.');
+
+  const product = await db.product.findUnique({
+    where: { id: idParsed.data },
+    select: { status: true },
+  });
   if (!product) return fail('That product no longer exists.');
 
   const next = product.status === 'ACTIVE' ? 'HIDDEN' : 'ACTIVE';
-  await db.product.update({ where: { id }, data: { status: next } });
+  await db.product.update({ where: { id: idParsed.data }, data: { status: next } });
+  await audit(auth.user.id, 'product.toggle_status', 'Product', idParsed.data);
   REVOKE();
   return ok();
 }
 
 export async function toggleProductFeaturedAction(id: string): Promise<ActionResult> {
-  const user = await currentUser();
-  if (!can(user, 'manageShop')) return fail('You do not have permission.');
+  const auth = await requirePermission('manageShop', 'You do not have permission.');
+  if (!auth.ok) return auth.result;
 
-  const product = await db.product.findUnique({ where: { id }, select: { featured: true } });
+  const rateLimited = await enforceActionRateLimit(
+    'adminAction',
+    { userId: auth.user.id },
+    'shop.toggleProductFeatured',
+  );
+  if (rateLimited) return rateLimited;
+
+  const idParsed = idSchema.safeParse(id);
+  if (!idParsed.success) return fail('Missing or invalid product id.');
+
+  const product = await db.product.findUnique({
+    where: { id: idParsed.data },
+    select: { featured: true },
+  });
   if (!product) return fail('That product no longer exists.');
 
-  await db.product.update({ where: { id }, data: { featured: !product.featured } });
+  await db.product.update({
+    where: { id: idParsed.data },
+    data: { featured: !product.featured },
+  });
+  await audit(auth.user.id, 'product.toggle_featured', 'Product', idParsed.data);
   REVOKE();
   return ok();
 }
 
 export async function deleteProductAction(id: string): Promise<ActionResult> {
-  const user = await currentUser();
-  if (!can(user, 'manageShop')) return fail('You do not have permission.');
+  const auth = await requirePermission('manageShop', 'You do not have permission.');
+  if (!auth.ok) return auth.result;
 
-  const ordered = await db.orderItem.count({ where: { productId: id } });
+  const rateLimited = await enforceActionRateLimit(
+    'adminAction',
+    { userId: auth.user.id },
+    'shop.deleteProduct',
+  );
+  if (rateLimited) return rateLimited;
+
+  const idParsed = idSchema.safeParse(id);
+  if (!idParsed.success) return fail('Missing or invalid product id.');
+
+  const ordered = await db.orderItem.count({ where: { productId: idParsed.data } });
   if (ordered > 0) {
     // Order history references the product; hide instead of destroying the record.
-    await db.product.update({ where: { id }, data: { status: 'HIDDEN' } });
+    await db.product.update({ where: { id: idParsed.data }, data: { status: 'HIDDEN' } });
+    await audit(auth.user.id, 'product.hide', 'Product', idParsed.data);
     REVOKE();
     return ok();
   }
 
   try {
-    await db.product.delete({ where: { id } });
+    await db.product.delete({ where: { id: idParsed.data } });
   } catch {
     return fail('That product no longer exists.');
   }
 
+  await audit(auth.user.id, 'product.delete', 'Product', idParsed.data);
   REVOKE();
   return ok();
 }
