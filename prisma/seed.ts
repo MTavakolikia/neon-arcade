@@ -5,10 +5,16 @@
 // Demo credentials (override with SEED_ADMIN_PASSWORD / SEED_EDITOR_PASSWORD /
 // SEED_PLAYER_PASSWORD before running in any real environment).
 
-import { PrismaClient, type Prisma, type Role } from '@prisma/client';
+import 'dotenv/config';
+import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3';
+import { PrismaClient, type Prisma, type Role } from '../src/generated/prisma/client';
 import { hashPassword } from '../src/lib/security/passwords';
 
-const db = new PrismaClient();
+const adapter = new PrismaBetterSqlite3(
+  { url: process.env.DATABASE_URL ?? 'file:./db/custom.db' },
+  { timestampFormat: 'unixepoch-ms' },
+);
+const db = new PrismaClient({ adapter });
 
 async function upsertUser(
   email: string,

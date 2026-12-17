@@ -41,6 +41,9 @@ db/*.db
 db/*.db-journal
 !db/.gitkeep
 
+# generated Prisma client (created by `prisma generate` / predev / prebuild)
+/src/generated/prisma/
+
 # ide
 .vscode/
 

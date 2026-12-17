@@ -23,7 +23,7 @@ const nextConfig: NextConfig = {
   typescript: {
     ignoreBuildErrors: false,
   },
-  serverExternalPackages: ['ioredis'],
+  serverExternalPackages: ['ioredis', '@prisma/adapter-better-sqlite3', 'better-sqlite3'],
   experimental: {
     serverActions: {
       bodySizeLimit: '1mb',

@@ -178,7 +178,7 @@ test('environment validation reports missing secrets and production Redis', () =
     assert.ok(dev.errors.some((e) => e.includes('DATABASE_URL')));
 
     process.env.AUTH_SECRET = 'a'.repeat(48);
-    process.env.DATABASE_URL = 'file:../db/custom.db';
+    process.env.DATABASE_URL = 'file:./db/custom.db';
     assert.equal(validateSecurityEnv().ok, true);
 
     env.NODE_ENV = 'production';
