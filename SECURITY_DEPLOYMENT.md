@@ -14,7 +14,7 @@ commit real values.
 
 | Variable | Required | Notes |
 |----------|----------|-------|
-| `DATABASE_URL` | Yes | PostgreSQL with TLS in production; least-privilege app user. |
+| `DATABASE_URL` | Yes | SQLite dev default is `file:./db/custom.db` (relative to project root). PostgreSQL with TLS in production; least-privilege app user. |
 | `AUTH_SECRET` | Yes | ≥32 chars, `openssl rand -base64 48`. Rotating invalidates sessions. |
 | `AUTH_TRUST_HOST` | Yes behind proxy | `true` only when a trusted reverse proxy sets `Host`/`X-Forwarded-*`. |
 | `APP_ORIGIN` | Recommended | Canonical HTTPS origin, e.g. `https://arcade.example.com`. |
@@ -270,6 +270,15 @@ reverse proxy:
 
 ## 6. Database
 
+- Prisma 7 reads the datasource URL from `prisma.config.ts` (not
+  `schema.prisma`) and does not load `.env` automatically; the config imports
+  `dotenv/config`. The runtime uses a driver adapter
+  (`@prisma/adapter-better-sqlite3` for local SQLite, with
+  `timestampFormat: 'unixepoch-ms'` for Prisma 6 database compatibility).
+  `npm run build`/`npm run dev` run `prisma generate` automatically and the
+  generated client lives in `src/generated/prisma` (ignored by git). For
+  PostgreSQL, install `@prisma/adapter-pg`, switch the schema provider, and
+  configure the adapter in `src/lib/db.ts`/`prisma/seed.ts`.
 - Move from SQLite to PostgreSQL for multi-instance production.
 - Require TLS, use a least-privilege app role (DML only, no DDL), and run
   migrations from a separate privileged CI step (`prisma migrate deploy`).
@@ -298,8 +307,10 @@ reverse proxy:
   production.
 - Keep Node.js on a supported LTS release and rebuild the image on base-image
   security updates.
-- Use `npm ci --omit=dev` (or the standalone traced output) and verify
-  `npm audit` is clean in CI.
+- Use the standalone traced output (includes the generated Prisma client and
+  `better-sqlite3` native binding) built with dev dependencies available so
+  `prisma generate` can run. Do not deploy with `npm ci --omit=dev` on raw
+  source without a prior build. Verify `npm audit` is clean in CI.
 - Disable build-time type-error suppression (now fixed:
   `typescript.ignoreBuildErrors` is `false`).
 - Rotate `AUTH_SECRET` on suspected compromise; rotating invalidates all JWTs.

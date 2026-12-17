@@ -104,10 +104,18 @@ Key changes:
 - `@mdxeditor/editor` → 4.6.4
 - `react-syntax-highlighter` → 16.1.2
 - `eslint-config-next` → 16.5.3
-- `prisma`/`@prisma/client` → 6.19.3 (Prisma 7 is a breaking major; transitive
-  `deepmerge-ts` and `effect` vulnerabilities patched with npm overrides and
-  verified with `prisma validate` and `next build`)
-- New dependency: `ioredis@6.2.0` (Redis client for distributed rate limiting)
+- `prisma`/`@prisma/client` → 7.10.1 (Prisma 7 stable; Prisma 8 is still a
+  release candidate). Datasource URL moved from `schema.prisma` to
+  `prisma.config.ts`, generator switched to `prisma-client` with output in
+  `src/generated/prisma`, runtime uses `@prisma/adapter-better-sqlite3` with
+  `timestampFormat: 'unixepoch-ms'` to stay compatible with existing databases
+  created by Prisma 6's native SQLite driver. Added `dotenv` for CLI env loading.
+  Transitive `deepmerge-ts` and `effect` advisories remain patched with npm
+  overrides and are verified with `prisma validate`, `prisma generate`,
+  `prisma db push`, `prisma db seed`, and `next build`.
+- New dependencies: `ioredis@6.2.0` (Redis client for distributed rate
+  limiting), `@prisma/adapter-better-sqlite3@7.10.1` (Prisma 7 SQLite driver
+  adapter), and `dotenv` (explicit `.env` loading for Prisma CLI/seed).
 
 `package-lock.json` is updated and should be installed with `npm ci`.
 
@@ -121,6 +129,7 @@ Key changes:
 | `npx tsc --noEmit` | **Pass** |
 | `npm run build` | **Pass** (Next 16.5.3, TypeScript checked, all routes dynamic for nonce CSP) |
 | `npm run test:security` | **29/29 pass** |
+| Prisma 7 toolchain | `prisma validate` and `prisma generate` pass (with and without `.env`); `prisma db push` reports schema in sync; `prisma db seed` works on a fresh database; runtime adapter reads existing `unixepoch-ms` dates correctly |
 | Standalone runtime headers | Verified: CSP with per-request nonce, HSTS, nosniff, DENY frame, Permissions-Policy, COOP/CORP, `X-Request-Id`, `RateLimit-*`; all 13 scripts nonced |
 | Rate-limit smoke test | 61st request returned **429** with `Retry-After: 60` and `RateLimit-Limit: 60` (conservative fallback without Redis) |
 | Fail-closed sensitive policy | `POST /api/auth/callback/credentials` without Redis returned **503** `SERVICE_UNAVAILABLE` |
@@ -158,8 +167,11 @@ Key changes:
    add them with equivalent rate limits and token hygiene if required.
 8. **Auth.js v5 beta**: track releases/security advisories and upgrade when
    stable.
-9. **Prisma 6 + npm overrides**: overrides pin patched `deepmerge-ts`/`effect`
-   versions; re-verify when upgrading Prisma or removing overrides.
+9. **Prisma 7 + npm overrides**: overrides pin patched `deepmerge-ts`/`effect`
+   versions for `@prisma/config`; re-verify `npm audit` when upgrading Prisma or
+   removing overrides. If moving to PostgreSQL, switch the schema provider and
+   runtime to `@prisma/adapter-pg` (not bundled) and migrate existing SQLite
+   `unixepoch-ms` timestamps deliberately.
 10. **Tests are unit/component-level** (no live Redis/Postgres E2E in this
     environment). Add CI integration tests against real Redis and a staging
     deployment smoke test before launch.
