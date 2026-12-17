@@ -34,6 +34,11 @@ export function getRateLimitFailureMode(): RateLimitFailureMode {
   return isProduction() ? 'closed' : 'memory';
 }
 
+/** Maximum accepted request body size in bytes (default 1 MiB). */
+export function getMaxBodyBytes(): number {
+  return toInt(process.env.MAX_REQUEST_BODY_BYTES, 1024 * 1024, 1024, 10 * 1024 * 1024);
+}
+
 function normalizeOrigin(value: string): string | null {
   try {
     const url = new URL(value);
