@@ -6,7 +6,6 @@ export { sanitizeReturnTo };
 
 /** Remove ASCII control characters and collapse excessive whitespace. */
 export function stripControlChars(value: string): string {
-  // eslint-disable-next-line no-control-regex
   return value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 

@@ -3,6 +3,7 @@
 // FormData, so a hand-crafted POST cannot set fields the UI does not expose.
 
 import { z } from 'zod';
+import { isSafeCssBackground, isSafeCssColor } from './security/sanitization';
 import {
   DIFFICULTIES,
   GAME_IDS,
@@ -16,6 +17,26 @@ import {
 
 const trimmed = z.string().trim();
 
+/**
+ * Parse booleans sent through FormData without JavaScript's truthiness trap
+ * (`z.coerce.boolean()` treats the string "false" as true).
+ */
+export const booleanish = z.preprocess((value) => {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if (['true', '1', 'on', 'yes'].includes(normalized)) return true;
+    if (['false', '0', 'off', 'no', ''].includes(normalized)) return false;
+  }
+  return value;
+}, z.boolean());
+
+/** Opaque database identifiers (cuid, seed slug). Reject control characters and huge values. */
+export const idSchema = trimmed
+  .min(1, 'Missing id')
+  .max(64, 'Id is too long')
+  .regex(/^[A-Za-z0-9_-]+$/, 'Invalid id');
+
 export const emailSchema = z
   .string()
   .trim()
@@ -26,7 +47,7 @@ export const emailSchema = z
 export const passwordSchema = z
   .string()
   .min(8, 'Use at least 8 characters')
-  .max(200, 'Password is too long');
+  .max(72, 'Password must be 72 characters or fewer');
 
 export const callsignSchema = trimmed
   .min(2, 'Callsign must be at least 2 characters')
@@ -43,7 +64,7 @@ export type RegisterInput = z.infer<typeof registerSchema>;
 
 export const loginSchema = z.object({
   email: emailSchema,
-  password: z.string().min(1, 'Enter your password'),
+  password: z.string().min(1, 'Enter your password').max(200, 'Password is too long'),
 });
 export type LoginInput = z.infer<typeof loginSchema>;
 
@@ -55,7 +76,7 @@ export const profileSchema = z.object({
 export type ProfileInput = z.infer<typeof profileSchema>;
 
 export const passwordChangeSchema = z.object({
-  currentPassword: z.string().min(1, 'Enter your current password'),
+  currentPassword: z.string().min(1, 'Enter your current password').max(200, 'Password is too long'),
   newPassword: passwordSchema,
 });
 export type PasswordChangeInput = z.infer<typeof passwordChangeSchema>;
@@ -72,14 +93,14 @@ export const postSchema = z.object({
     .optional()
     .or(z.literal('')),
   excerpt: trimmed.min(10, 'Excerpt must be at least 10 characters').max(400, 'Excerpt is too long'),
-  body: trimmed.min(50, 'Body must be at least 50 characters'),
+  body: trimmed.min(50, 'Body must be at least 50 characters').max(50_000, 'Body is too long'),
   emoji: trimmed.min(1, 'Add an emoji').max(8),
   accent: hexColor,
   tags: trimmed.max(200).optional().or(z.literal('')),
   readMin: z.coerce.number().int().min(1, 'Minimum 1 minute').max(120, 'Maximum 120 minutes'),
   status: z.enum(POST_STATUSES),
-  featured: z.coerce.boolean().optional(),
-  authorId: trimmed.optional().or(z.literal('')),
+  featured: booleanish.optional(),
+  authorId: trimmed.max(64).optional().or(z.literal('')),
 });
 export type PostInput = z.infer<typeof postSchema>;
 
@@ -92,10 +113,17 @@ export const themeSchema = z.object({
     .regex(/^[a-z0-9-]+$/, 'Id may only contain lowercase letters, numbers and dashes'),
   name: trimmed.min(2, 'Name is too short').max(60),
   emoji: trimmed.min(1, 'Add an emoji').max(8),
-  css: trimmed.min(8, 'Enter a CSS background').max(300),
-  glow: trimmed.max(80).optional().or(z.literal('')),
+  css: trimmed
+    .min(8, 'Enter a CSS background')
+    .max(300)
+    .refine((value) => isSafeCssBackground(value), 'Use a plain colour or gradient (no url())'),
+  glow: trimmed
+    .max(80)
+    .refine((value) => value === '' || isSafeCssColor(value), 'Use a plain colour value')
+    .optional()
+    .or(z.literal('')),
   price: z.coerce.number().int().min(0, 'Price cannot be negative').max(1_000_000),
-  active: z.coerce.boolean().optional(),
+  active: booleanish.optional(),
   sortOrder: z.coerce.number().int().min(0).max(9999).optional(),
 });
 export type ThemeInput = z.infer<typeof themeSchema>;
@@ -112,8 +140,8 @@ export const productSchema = z.object({
   shippingCents: z.coerce.number().int().min(0).max(1_000_000).optional(),
   stock: z.coerce.number().int().min(0).max(100_000).optional(),
   tag: trimmed.max(24).optional().or(z.literal('')),
-  themeId: trimmed.optional().or(z.literal('')),
-  featured: z.coerce.boolean().optional(),
+  themeId: trimmed.max(40).optional().or(z.literal('')),
+  featured: booleanish.optional(),
   sortOrder: z.coerce.number().int().min(0).max(9999).optional(),
 });
 export type ProductInput = z.infer<typeof productSchema>;
@@ -153,7 +181,15 @@ export const orderNoteSchema = z.object({
 export type OrderNoteInput = z.infer<typeof orderNoteSchema>;
 
 export const checkoutSchema = z.object({
-  productIds: z.array(trimmed.min(1)).min(1, 'Your cart is empty').max(20),
+  productIds: z
+    .array(
+      trimmed
+        .min(1)
+        .max(64, 'Product id is too long')
+        .regex(/^[A-Za-z0-9_-]+$/, 'Invalid product id'),
+    )
+    .min(1, 'Your cart is empty')
+    .max(20),
   customerName: trimmed.min(2, 'Enter a name for the order').max(80),
   email: emailSchema,
   notes: trimmed.max(500).optional().or(z.literal('')),
@@ -167,11 +203,15 @@ export const scoreSchema = z.object({
   difficulty: z.enum(DIFFICULTIES),
   score: z.coerce.number().int().min(0).max(100_000_000),
   stars: z.coerce.number().int().min(0).max(3).optional(),
-  won: z.coerce.boolean(),
+  won: booleanish,
   xpEarned: z.coerce.number().int().min(0).max(100_000),
   coinsEarned: z.coerce.number().int().min(0).max(100_000),
   durationMs: z.coerce.number().int().min(0).max(86_400_000).optional(),
-  sessionKey: trimmed.max(64).optional().or(z.literal('')),
+  sessionKey: trimmed
+    .max(64)
+    .regex(/^[A-Za-z0-9_.:-]*$/, 'Invalid session key')
+    .optional()
+    .or(z.literal('')),
 });
 export type ScoreInput = z.infer<typeof scoreSchema>;
 
