@@ -15,6 +15,7 @@ import { auditLog } from '@/lib/security/logging/audit-logger';
 import { securityLog } from '@/lib/security/logging/security-logger';
 import { getServerRequestContext } from '@/lib/security/request-context';
 import { enforceActionRateLimit } from '@/server/security/action-guard';
+import { getCheckoutGate } from '@/server/security/concurrency';
 import { requirePermission } from '@/server/security/require-permission';
 import type { ActionResult } from '@/lib/action-result';
 
@@ -151,7 +152,14 @@ export async function deleteOrderAction(id: string): Promise<ActionResult> {
  * and stock is decremented inside the same transaction that creates the order.
  */
 export async function checkoutAction(_prev: unknown, formData: FormData): Promise<ActionResult<{ orderNumber: string }>> {
-  const rateLimited = await enforceActionRateLimit('checkout', {}, 'checkout');
+  // Resolve the authoritative user first so the rate-limit policy can key on
+  // both the IP and the authenticated account (guests are limited per IP).
+  const user = await currentUser();
+  const rateLimited = await enforceActionRateLimit(
+    'checkout',
+    { userId: user?.id },
+    'checkout',
+  );
   if (rateLimited) return rateLimited;
 
   const parsed = checkoutSchema.safeParse({
@@ -165,7 +173,13 @@ export async function checkoutAction(_prev: unknown, formData: FormData): Promis
   const { productIds, customerName, email, notes } = parsed.data;
   const uniqueIds = [...new Set(productIds)];
 
-  const user = await currentUser();
+  const release = getCheckoutGate().tryAcquire();
+  if (!release) {
+    securityLog('warn', 'checkout.overloaded', { userId: user?.id });
+    return fail('Checkout is busy right now. Please try again in a moment.', {
+      form: 'Too many checkouts in progress',
+    });
+  }
 
   try {
     const order = await db.$transaction(
@@ -252,5 +266,7 @@ export async function checkoutAction(_prev: unknown, formData: FormData): Promis
       error: error instanceof Error ? error.message : 'unknown',
     });
     return fail(describeDbError(error));
+  } finally {
+    release();
   }
 }

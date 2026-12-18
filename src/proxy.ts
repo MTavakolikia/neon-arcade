@@ -10,6 +10,7 @@ import {
   getMaxBodyBytes,
   getTrustedProxyHops,
   isProduction,
+  isRequestTargetTooLong,
 } from '@/lib/security/config';
 import {
   RATE_LIMIT_POLICIES,
@@ -46,7 +47,10 @@ function selectPolicy(request: NextRequest): {
   if (pathname === '/api/auth/callback/credentials' && method === 'POST') {
     return { name: 'authLogin', key: 'authLogin' };
   }
-  if (pathname.startsWith('/api/auth')) {
+  if (pathname === '/api/health' && method === 'GET') {
+    return { name: 'health', key: 'health' };
+  }
+  if (pathname === '/api/auth' || pathname.startsWith('/api/auth/')) {
     return { name: 'authApi', key: 'authApi' };
   }
   if (pathname.startsWith('/api/')) {
@@ -83,6 +87,16 @@ export default auth((request) => {
   // ── Method hardening ────────────────────────────────────────────────────────
   if (method === 'TRACE' || method === 'CONNECT') {
     return jsonError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed.', baseHeaders);
+  }
+
+  // ── Request-target length guard (prevents oversized URL / query parsing) ────
+  if (isRequestTargetTooLong(`${pathname}${request.nextUrl.search}`)) {
+    securityLog('warn', 'request.url_too_long', {
+      path: pathname.slice(0, 120),
+      method,
+      requestId,
+    });
+    return jsonError(414, 'URI_TOO_LONG', 'Request URL is too long.', baseHeaders);
   }
 
   // ── Client IP + rate limiting ───────────────────────────────────────────────

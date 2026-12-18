@@ -39,6 +39,23 @@ export function getMaxBodyBytes(): number {
   return toInt(process.env.MAX_REQUEST_BODY_BYTES, 1024 * 1024, 1024, 10 * 1024 * 1024);
 }
 
+/** Maximum accepted request-target length (path + query) in characters. */
+export function getMaxUrlLength(): number {
+  return toInt(process.env.MAX_URL_LENGTH, 4096, 512, 65_536);
+}
+
+/** Maximum concurrent checkout transactions allowed per app instance. */
+export function getMaxConcurrentCheckouts(): number {
+  return toInt(process.env.MAX_CONCURRENT_CHECKOUTS, 8, 1, 128);
+}
+
+export function isRequestTargetTooLong(
+  target: string,
+  maxLength: number = getMaxUrlLength(),
+): boolean {
+  return target.length > maxLength;
+}
+
 function normalizeOrigin(value: string): string | null {
   try {
     const url = new URL(value);

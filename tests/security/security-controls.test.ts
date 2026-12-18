@@ -12,7 +12,8 @@ import {
   UnauthorizedError,
   toSafeErrorResponse,
 } from '../../src/lib/security/errors/security-errors';
-import { validateSecurityEnv } from '../../src/lib/security/config';
+import { validateSecurityEnv, isRequestTargetTooLong } from '../../src/lib/security/config';
+import { ConcurrencyGate } from '../../src/server/security/concurrency';
 
 test('SSRF guard blocks private, loopback, link-local and metadata addresses', () => {
   const blocked = [
@@ -156,6 +157,36 @@ test('safe error responses never leak internal error details', () => {
 
   const unauthorized = toSafeErrorResponse(new UnauthorizedError());
   assert.equal(unauthorized.status, 401);
+});
+
+test('request-target length guard rejects oversized path/query strings', () => {
+  assert.equal(isRequestTargetTooLong('/api/health', 4096), false);
+  assert.equal(isRequestTargetTooLong(`/?q=${'a'.repeat(4096)}`, 4096), true);
+  assert.equal(isRequestTargetTooLong('/x'.repeat(3000)), true);
+});
+
+test('ConcurrencyGate caps concurrent expensive operations and releases permits', async () => {
+  const gate = new ConcurrencyGate(2);
+  const release1 = gate.tryAcquire();
+  const release2 = gate.tryAcquire();
+  assert.ok(release1);
+  assert.ok(release2);
+  assert.equal(gate.activeCount, 2);
+  assert.equal(gate.tryAcquire(), null);
+
+  // Double release must not create extra capacity.
+  release1();
+  release1();
+  assert.equal(gate.activeCount, 1);
+
+  const busy = await gate.run(async () => 'ok');
+  assert.equal(busy.ok, true);
+  const release3 = gate.tryAcquire();
+  assert.ok(release3);
+  assert.deepEqual(await gate.run(async () => 'nope'), { ok: false, reason: 'busy' });
+  release2();
+  release3();
+  assert.equal(gate.activeCount, 0);
 });
 
 test('environment validation reports missing secrets and production Redis', () => {
