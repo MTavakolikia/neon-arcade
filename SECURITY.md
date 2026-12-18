@@ -37,7 +37,8 @@ Neon Arcade is a Next.js 16 App Router application with these defence layers:
 | **Input validation** | Zod schemas in `src/lib/validation.ts` validate every mutation and route-handler body. Strict id, length, enum, CSS and URL checks are applied. |
 | **Rate limiting** | Distributed Redis-backed sliding/fixed windows with atomic Lua scripts (`src/lib/security/rate-limit/`). Sensitive policies fail closed if Redis is unavailable. See [`docs/rate-limiting.md`](docs/rate-limiting.md). |
 | **Output/UI safety** | CSP nonce + `strict-dynamic`, no `dangerouslyAllowSVG`, CSS sanitisation for admin themes and chart styles, open-redirect-safe return paths. |
-| **Logging** | Structured JSON security/audit logs with sensitive-field redaction and hashed IPs. |
+| **Resource protection** | 1 MiB body limit, 4 KiB request-target limit, per-policy rate limits, fail-fast per-instance checkout concurrency gate and transactional stock updates. |
+| **Health/monitoring** | `GET /api/health` returns only `{ status }` (ok/degraded/unhealthy) with DB/Redis timeout checks and `no-store`; structured JSON security/audit logs redact sensitive fields and hash IPs. |
 | **Dependencies** | `npm audit` is clean; exact transitive overrides pin patched versions of `deepmerge-ts` and `effect`. |
 
 For deployment hardening (Redis, reverse proxy, CDN/WAF, TLS, secret rotation,

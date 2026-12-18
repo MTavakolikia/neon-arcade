@@ -23,6 +23,8 @@ commit real values.
 | `TRUSTED_PROXY_HOPS` | Yes | Number of proxies you control that append `X-Forwarded-For`: `1` for nginx/Caddy directly in front, `2` for CDN + proxy. Never higher than actual hops. |
 | `RATE_LIMIT_FAILURE_MODE` | Recommended | `closed` in production (sensitive endpoints return 503 if Redis is down). |
 | `MAX_REQUEST_BODY_BYTES` | Optional | Default `1048576` (1 MiB). Also set proxy `client_max_body_size`. |
+| `MAX_URL_LENGTH` | Optional | Default `4096` characters for path + query; longer requests get `414`. |
+| `MAX_CONCURRENT_CHECKOUTS` | Optional | Default `8` concurrent checkout transactions per app instance (fail-fast overload guard; complements Redis limits). |
 | `SECURITY_FAIL_FAST` | Optional | `true` aborts production startup when critical env validation fails. |
 | `SEED_ADMIN_PASSWORD`, `SEED_EDITOR_PASSWORD`, `SEED_PLAYER_PASSWORD` | Only for seeding | 12–72 chars. Never use demo/default passwords. |
 

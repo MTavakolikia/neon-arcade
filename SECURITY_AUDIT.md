@@ -32,8 +32,12 @@ All identified critical/high code and dependency issues were remediated:
 - Seed passwords now require environment variables; bcrypt cost raised to 12.
 - `.env.example`, `SECURITY.md`, `SECURITY_DEPLOYMENT.md`, and
   `docs/rate-limiting.md` added.
-- **29 security tests pass** (`npm run test:security`), `tsc --noEmit` passes,
+- **31 security tests pass** (`npm run test:security`), `tsc --noEmit` passes,
   and `npm run build` passes with type checking enabled.
+- Follow-up hardening completed in the final pass: public health-check route
+  (`/api/health`), checkout rate limiting keyed on both IP and authenticated
+  user, request-target length guard (`414`), per-instance concurrency cap for
+  checkout transactions, and UTF-8 byte-length password validation for bcrypt.
 
 Residual risks and items requiring operator action (secret rotation, git
 history purge, Redis/proxy/WAF provisioning) are listed in §5.
@@ -128,11 +132,14 @@ Key changes:
 | `npm audit` | **0 vulnerabilities** |
 | `npx tsc --noEmit` | **Pass** |
 | `npm run build` | **Pass** (Next 16.5.3, TypeScript checked, all routes dynamic for nonce CSP) |
-| `npm run test:security` | **29/29 pass** |
+| `npm run test:security` | **31/31 pass** |
 | Prisma 7 toolchain | `prisma validate` and `prisma generate` pass (with and without `.env`); `prisma db push` reports schema in sync; `prisma db seed` works on a fresh database; runtime adapter reads existing `unixepoch-ms` dates correctly |
 | Standalone runtime headers | Verified: CSP with per-request nonce, HSTS, nosniff, DENY frame, Permissions-Policy, COOP/CORP, `X-Request-Id`, `RateLimit-*`; all 13 scripts nonced |
 | Rate-limit smoke test | 61st request returned **429** with `Retry-After: 60` and `RateLimit-Limit: 60` (conservative fallback without Redis) |
 | Fail-closed sensitive policy | `POST /api/auth/callback/credentials` without Redis returned **503** `SERVICE_UNAVAILABLE` |
+| Health endpoint | `GET /api/health` returns `{ "status": "ok" }` with `Cache-Control: no-store`, no version/env/error details, and is rate limited by the `health` policy |
+| Request-target guard | Path + query > 4096 chars returns **414** `URI_TOO_LONG` |
+| Checkout overload guard | Per-instance `ConcurrencyGate` rejects excess concurrent checkouts fast; checkout limiter keys IP + user |
 
 > `npm run lint` still reports pre-existing React hooks rule errors in
 > `src/components/arcade/games/game-2048.tsx`, `src/components/ui/carousel.tsx`,
