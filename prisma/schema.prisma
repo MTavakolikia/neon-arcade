@@ -1,8 +1,3 @@
-// ─── Neon Arcade · Database schema ────────────────────────────────────────────
-// SQLite for local/preview portability. To move to Postgres: change the datasource
-// provider to "postgresql", point DATABASE_URL at the instance (configured in
-// prisma.config.ts and the runtime driver adapter), and the enums below
-// become native (no other change required — no SQLite-only types are used).
 
 generator client {
   provider = "prisma-client"
@@ -12,10 +7,6 @@ generator client {
 datasource db {
   provider = "sqlite"
 }
-
-// ─── Enums ────────────────────────────────────────────────────────────────────
-// SQLite has no native enum support, so Prisma models these as constrained strings.
-// The String values below are the single source of truth for both Prisma and Zod.
 
 enum Role {
   PLAYER
