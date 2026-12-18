@@ -125,4 +125,6 @@ test('id and password schemas enforce strict bounds', () => {
   assert.equal(passwordSchema.safeParse('short').success, false);
   assert.equal(passwordSchema.safeParse('a'.repeat(73)).success, false);
   assert.equal(passwordSchema.safeParse('a'.repeat(72)).success, true);
+  // 19 emoji = 19 UTF-16 pairs? Each emoji is 4 UTF-8 bytes/2 code units: 76 bytes.
+  assert.equal(passwordSchema.safeParse('😀'.repeat(19)).success, false);
 });

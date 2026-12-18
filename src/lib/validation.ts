@@ -44,10 +44,16 @@ export const emailSchema = z
   .email('Enter a valid email address')
   .max(190, 'Email is too long');
 
+const utf8ByteLength = (value: string): number =>
+  typeof TextEncoder === 'undefined' ? value.length : new TextEncoder().encode(value).length;
+
 export const passwordSchema = z
   .string()
   .min(8, 'Use at least 8 characters')
-  .max(72, 'Password must be 72 characters or fewer');
+  .max(72, 'Password must be 72 characters or fewer')
+  // bcrypt only processes the first 72 bytes, so multi-byte characters count
+  // by UTF-8 byte length rather than UTF-16 code units.
+  .refine((value) => utf8ByteLength(value) <= 72, 'Password must be 72 bytes or fewer');
 
 export const callsignSchema = trimmed
   .min(2, 'Callsign must be at least 2 characters')
